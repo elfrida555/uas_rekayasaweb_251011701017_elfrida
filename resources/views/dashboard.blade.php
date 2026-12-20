@@ -313,6 +313,47 @@
             color: #367343;
         }
 
+        .api-info {
+            margin: 12px 0;
+            font-size: 13px;
+            color: #8B795F;
+        }
+
+        .api-info.error {
+            color: #A6533C;
+            background: #F8E3DF;
+            border: 1px solid #E8C5BC;
+            border-radius: 8px;
+            padding: 10px 12px;
+        }
+
+        .api-pagination {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 18px;
+        }
+
+        .api-pagination button {
+            border: 1px solid #D8C6A5;
+            background: #FFFDF7;
+            color: #493B2A;
+            padding: 7px 11px;
+            border-radius: 7px;
+            cursor: pointer;
+        }
+
+        .api-pagination button.active {
+            background: #B89562;
+            color: #fff;
+            border-color: #B89562;
+        }
+
+        .api-pagination button:disabled {
+            opacity: .45;
+            cursor: not-allowed;
+        }
+
         /* FORM PENGAJUAN DAN RIWAYAT PEMINJAMAN */
         .form-peminjaman,
         .riwayat-peminjaman {
@@ -683,7 +724,8 @@
 
                 <form action="{{ url('/peminjam/dashboard') }}"
                       method="GET"
-                      class="pencarian-aset">
+                      class="pencarian-aset"
+                      id="api-search-form">
                     <input type="hidden" name="halaman" value="daftar-aset">
                     <input type="text"
                            name="search"
@@ -692,6 +734,9 @@
                     <button type="submit">Cari</button>
                 </form>
             </div>
+
+            <p id="api-loading" class="api-info" hidden>Memuat daftar aset dari API...</p>
+            <p id="api-error" class="api-info error" role="alert" hidden></p>
 
             <div class="area-tabel-aset">
                 <table class="tabel-daftar-aset">
@@ -708,7 +753,7 @@
                         </tr>
                     </thead>
 
-                    <tbody>
+                    <tbody id="api-aset-body">
                         @forelse($asets as $index => $item)
                             <tr>
                                 <td>{{ $asets->firstItem() + $index }}</td>
@@ -748,7 +793,8 @@
                 </table>
             </div>
 
-            <div style="margin-top:20px;">
+            <div id="api-pagination" class="api-pagination" hidden></div>
+            <div id="server-pagination" style="margin-top:20px;">
                 {{ $asets->links() }}
             </div>
         </section>
@@ -1013,6 +1059,158 @@ document.addEventListener('DOMContentLoaded', function () {
             });
         }
     });
+
+    // Integrasi Fetch API untuk menampilkan daftar aset dari endpoint REST API.
+    const apiSearchForm = document.getElementById('api-search-form');
+    const apiAsetBody = document.getElementById('api-aset-body');
+    const apiLoading = document.getElementById('api-loading');
+    const apiError = document.getElementById('api-error');
+    const apiPagination = document.getElementById('api-pagination');
+    const serverPagination = document.getElementById('server-pagination');
+
+    if (apiSearchForm && apiAsetBody) {
+        const searchInput = apiSearchForm.querySelector('input[name="search"]');
+
+        function buatSel(text) {
+            const td = document.createElement('td');
+            td.textContent = text ?? '-';
+            return td;
+        }
+
+        function tampilkanAset(asets, meta) {
+            apiAsetBody.replaceChildren();
+
+            if (!asets.length) {
+                const row = document.createElement('tr');
+                const cell = document.createElement('td');
+                cell.colSpan = 8;
+                cell.style.textAlign = 'center';
+                cell.style.padding = '25px';
+                cell.textContent = 'Belum ada data aset yang dapat ditampilkan.';
+                row.appendChild(cell);
+                apiAsetBody.appendChild(row);
+                return;
+            }
+
+            const currentPage = Number(meta?.current_page || 1);
+            const perPage = Number(meta?.per_page || asets.length);
+            const firstItem = Number(meta?.from || ((currentPage - 1) * perPage + 1));
+
+            asets.forEach((item, index) => {
+                const row = document.createElement('tr');
+                row.appendChild(buatSel(firstItem + index));
+
+                const fotoCell = document.createElement('td');
+                if (item.foto) {
+                    const img = document.createElement('img');
+                    img.src = item.foto;
+                    img.alt = 'Foto ' + (item.nama_aset || 'aset');
+                    img.className = 'foto-daftar-aset';
+                    fotoCell.appendChild(img);
+                } else {
+                    const noFoto = document.createElement('span');
+                    noFoto.style.color = '#8B795F';
+                    noFoto.textContent = 'Tidak ada foto';
+                    fotoCell.appendChild(noFoto);
+                }
+                row.appendChild(fotoCell);
+
+                row.appendChild(buatSel(item.kode_aset));
+                row.appendChild(buatSel(item.nama_aset));
+                row.appendChild(buatSel(item.kategori));
+                row.appendChild(buatSel(item.lokasi));
+                row.appendChild(buatSel(item.kondisi ? item.kondisi.charAt(0).toUpperCase() + item.kondisi.slice(1) : '-'));
+
+                const statusCell = document.createElement('td');
+                const status = document.createElement('span');
+                status.className = 'status-aset' + (item.status === 'tersedia' && item.kondisi === 'baik' ? ' tersedia' : '');
+                status.textContent = item.status ? item.status.charAt(0).toUpperCase() + item.status.slice(1) : '-';
+                statusCell.appendChild(status);
+                row.appendChild(statusCell);
+
+                apiAsetBody.appendChild(row);
+            });
+        }
+
+        function tampilkanPagination(meta) {
+            apiPagination.replaceChildren();
+            const links = Array.isArray(meta?.links) ? meta.links : [];
+
+            links.forEach((link) => {
+                const button = document.createElement('button');
+                // Label berasal dari metadata pagination Laravel.
+                button.textContent = String(link.label || '').replace(/&laquo;/g, '«').replace(/&raquo;/g, '»').replace(/<[^>]*>/g, '');
+                button.type = 'button';
+                button.disabled = !link.url || Boolean(link.active);
+                if (link.active) button.classList.add('active');
+                if (link.url && !link.active) {
+                    button.addEventListener('click', () => ambilDaftarAset(link.url));
+                }
+                apiPagination.appendChild(button);
+            });
+
+            apiPagination.hidden = links.length === 0;
+            if (serverPagination && links.length > 0) serverPagination.hidden = true;
+        }
+
+        async function ambilDaftarAset(url = null) {
+            if (apiLoading) apiLoading.hidden = false;
+            if (apiError) {
+                apiError.hidden = true;
+                apiError.textContent = '';
+            }
+
+            try {
+                let alamatApi = url;
+                if (!alamatApi) {
+                    const parameter = new URLSearchParams();
+                    const kataKunci = searchInput ? searchInput.value.trim() : '';
+                    if (kataKunci) parameter.set('search', kataKunci);
+                    alamatApi = '/api/v1/asets' + (parameter.toString() ? '?' + parameter.toString() : '');
+                }
+
+                const response = await fetch(alamatApi, {
+                    method: 'GET',
+                    headers: { 'Accept': 'application/json' }
+                });
+                const hasil = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(hasil.message || 'Permintaan data aset gagal.');
+                }
+
+                // Mendukung format Resource Laravel dan pembungkus JSON success/data.
+                let daftar = [];
+                if (Array.isArray(hasil.data)) {
+                    daftar = hasil.data;
+                } else if (Array.isArray(hasil.data?.data)) {
+                    daftar = hasil.data.data;
+                } else if (Array.isArray(hasil)) {
+                    daftar = hasil;
+                }
+
+                const meta = hasil.meta || hasil.data?.meta || null;
+                tampilkanAset(daftar, meta);
+                tampilkanPagination(meta);
+            } catch (error) {
+                if (apiError) {
+                    apiError.textContent = 'Daftar aset dari API belum bisa dimuat. ' + (error.message || 'Periksa koneksi atau endpoint API.');
+                    apiError.hidden = false;
+                }
+                // Baris dan pagination Blade tetap dipertahankan sebagai cadangan.
+            } finally {
+                if (apiLoading) apiLoading.hidden = true;
+            }
+        }
+
+        apiSearchForm.addEventListener('submit', function(event) {
+            event.preventDefault();
+            ambilDaftarAset();
+        });
+
+        // Memuat data awal dari API saat halaman Daftar Aset dibuka.
+        ambilDaftarAset();
+    }
 
 });
 </script>
